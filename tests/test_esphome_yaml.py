@@ -427,3 +427,36 @@ class TestNumberEntityConfig:
     def test_number_tublemetry_id(self, yaml_config):
         entry = self._get_tublemetry_number_entry(yaml_config)
         assert entry.get("tublemetry_id") == "hot_tub_display"
+
+
+class TestWifiNetworks:
+    """The tub must join iota under both spellings.
+
+    The SSID is being renamed from "iota " (trailing space) to "iota" so that
+    devices whose apps strip whitespace (the Enphase Envoy) can join it. A board
+    that knows only one spelling drops off the network at the rename.
+    """
+
+    def test_lists_both_ssid_spellings(self):
+        wifi = load_yaml()["wifi"]
+        ssids = [n.get("ssid") for n in wifi.get("networks", [])]
+        assert "SECRET(wifi_ssid)" in ssids, "old SSID ('iota ') missing"
+        assert "SECRET(wifi_ssid_new)" in ssids, "new SSID ('iota') missing"
+
+    def test_every_network_has_a_password(self):
+        for net in load_yaml()["wifi"]["networks"]:
+            assert net.get("password") == "SECRET(wifi_password)"
+
+    def test_no_top_level_ssid(self):
+        """ESPHome rejects ssid alongside networks."""
+        wifi = load_yaml()["wifi"]
+        assert "ssid" not in wifi and "password" not in wifi
+
+    def test_fast_connect_off(self):
+        """fast_connect tries only the first network, defeating the fallback."""
+        assert not load_yaml()["wifi"].get("fast_connect", False)
+
+    def test_keeps_reboot_timeout_and_fallback_ap(self):
+        wifi = load_yaml()["wifi"]
+        assert wifi["reboot_timeout"] == "10min"
+        assert wifi["ap"]["ssid"] == "Tublemetry Fallback"

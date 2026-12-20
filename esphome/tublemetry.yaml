@@ -12,8 +12,14 @@ esp32:
     type: arduino
 
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
+  # Both spellings of the IoT SSID: "iota " (trailing space, until 2026-12-10)
+  # and "iota" (after the rename). ESPHome scans and joins whichever is present,
+  # so the rename needs no reflash. Drop wifi_ssid once nothing uses the old name.
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+    - ssid: !secret wifi_ssid_new
+      password: !secret wifi_password
   power_save_mode: LIGHT
   # Auto-reboot if WiFi stays disconnected for 10 minutes
   reboot_timeout: 10min
