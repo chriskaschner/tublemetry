@@ -20,12 +20,14 @@ fetch() {
 echo "Reading credentials from Keychain (service: $SERVICE)..."
 
 wifi_ssid=$(fetch wifi_ssid)
+wifi_ssid_new=$(fetch wifi_ssid_new)
 wifi_password=$(fetch wifi_password)
 api_key=$(fetch api_key)
 ota_password=$(fetch ota_password)
 
 cat > "$OUT" <<EOF
 wifi_ssid: "$wifi_ssid"
+wifi_ssid_new: "$wifi_ssid_new"
 wifi_password: "$wifi_password"
 api_key: "$api_key"
 ota_password: "$ota_password"
