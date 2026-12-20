@@ -36,6 +36,8 @@ enum class InjectorResult : uint8_t {
 /// Non-blocking button injection via photorelay GPIO outputs.
 ///
 /// Strategy:
+///   - If the panel is verified to be at the target already: succeed at once,
+///     without pressing anything (see trusted_setpoint_).
 ///   - If the current setpoint is known (cached from last success): calculate
 ///     the exact delta and press up or down accordingly. No sweep.
 ///   - If the setpoint is unknown (first boot or reset): press down once to
@@ -91,19 +93,36 @@ class ButtonInjector {
   void loop();
 
   /// Feed the current display temperature from the decode pipeline.
-  /// Used during PROBING and VERIFYING to read the current setpoint.
+  /// Informational only: at idle this is the WATER temperature, so it must never
+  /// be used as the setpoint.
   void feed_display_temperature(float temp);
 
-  /// Feed a CONFIRMED setpoint (captured via the panel's set-mode flash).
-  /// Used by VERIFYING as the sole source of truth -- unlike raw display
-  /// temperature, this cannot be the idle water-temperature reading.
-  void feed_confirmed_setpoint(float temp);
+  /// Feed a CONFIRMED setpoint (captured via the panel's set-mode flash). Call it
+  /// for EVERY confirmed flash, including repeats of the same value: otherwise a
+  /// command for the setpoint the panel already has can never be verified.
+  /// seen_ms is when the number itself first appeared, not when the blank after
+  /// it confirmed it; a late blank would otherwise vouch for a pre-press value.
+  /// PROBING and VERIFYING use this as their sole source of truth.
+  void feed_confirmed_setpoint(float temp, uint32_t seen_ms);
+
+  /// Tell the injector the display just went blank. At idle, well after our own
+  /// last press, that means someone else is using the panel, so nothing we
+  /// remember about the setpoint can be relied on.
+  void note_blank();
+
+  /// Tell the injector a set-mode number was replaced by another number with no
+  /// blank between them, so it was never confirmed. After one of our sequences
+  /// the panel shows only the verified setpoint and then the water temperature;
+  /// anything else means someone changed the setpoint and left set mode early.
+  void note_unconfirmed_number(float temp);
 
   /// Abort any in-progress sequence and return to IDLE.
   void abort();
 
-  /// Feed the display-detected setpoint so PROBING phase can be skipped.
-  void set_known_setpoint(float sp) { this->known_setpoint_ = sp; }
+  /// Feed the display-detected setpoint so PROBING phase can be skipped. Outside
+  /// one of our own sequences it can only invalidate the cache, not establish it:
+  /// any number between two blanks looks like a flash, even the water temperature.
+  void set_known_setpoint(float sp);
 
   // --- Status queries ---
   InjectorPhase phase() const { return this->phase_; }
@@ -115,6 +134,11 @@ class ButtonInjector {
   // --- Constants ---
   static constexpr float TEMP_FLOOR = 80.0f;
   static constexpr float TEMP_CEILING = 104.0f;
+  /// How long a verified setpoint may be trusted without looking at the panel.
+  static constexpr uint32_t TRUST_MS = 12UL * 60UL * 60UL * 1000UL;
+  /// Our own set-mode flashing lasts ~4.25 s after the last press; a blank later
+  /// than this was not caused by us.
+  static constexpr uint32_t OWN_FLASH_MS = 5000;
 
   // --- String helpers ---
   static const char *phase_to_string(InjectorPhase phase);
@@ -147,6 +171,12 @@ class ButtonInjector {
   uint32_t last_action_ms_{0};     // millis() of last pin state change
   float last_display_temp_{NAN};   // last temperature fed from display stream
   float probed_setpoint_{NAN};     // setpoint captured during PROBING phase
+  uint32_t probe_press_ms_{0};     // millis() of the PROBING press
+  uint32_t last_press_ms_{0};      // millis() of our last relay press, any phase
+  // The setpoint the injector itself last VERIFIED on the panel, and when it was
+  // last confirmed. Only this may short-circuit a command. NAN = nothing trusted.
+  float trusted_setpoint_{NAN};
+  uint32_t trusted_ms_{0};
   // Confirmed setpoint (set-mode flash) used for closed-loop verification.
   float confirmed_setpoint_{NAN};
   uint32_t confirmed_setpoint_seen_ms_{0};
@@ -178,6 +208,8 @@ class ButtonInjector {
   // Internal methods
   void transition_to_(InjectorPhase new_phase);
   void start_adjusting_(float from_setpoint);
+  bool panel_verified_at_(float target) const;
+  void forget_setpoint_();
   void loop_probing_();
   void loop_adjusting_();
   void loop_verifying_();

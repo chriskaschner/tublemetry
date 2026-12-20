@@ -16,7 +16,7 @@ namespace esphome {
 namespace tublemetry_display {
 
 // Component version — update on each meaningful firmware change
-static const char *const TUBLEMETRY_VERSION = "0.3.1";
+static const char *const TUBLEMETRY_VERSION = "0.3.2";
 
 // Frame constants (SegEntry and the 7-segment table live in frame_decode.h)
 static const uint8_t BITS_PER_FRAME = 24;
@@ -113,6 +113,7 @@ class TublemetryDisplay : public Component {
   bool in_set_mode_{false};
   uint32_t last_blank_seen_ms_{0};
   float set_temp_potential_{NAN};
+  uint32_t set_temp_seen_ms_{0};  // millis() when set_temp_potential_ first appeared
   float detected_setpoint_{NAN};
   uint32_t last_setpoint_capture_ms_{0};  // millis() when setpoint was last confirmed
   sensor::Sensor *detected_setpoint_sensor_{nullptr};

@@ -87,6 +87,17 @@ bool ButtonInjector::request_temperature(float target) {
   this->retry_count_ = 0;
   this->presses_consumed_ = 0;
 
+  if (this->known_setpoint_ == target) {
+    if (this->panel_verified_at_(target)) {
+      ESP_LOGI(TAG, "Sequence #%lu: panel already verified at %.0fF -- nothing to press",
+               (unsigned long) this->sequence_count_, target);
+      this->finish_sequence_(InjectorResult::SUCCESS);
+      return true;
+    }
+    // Believed, but not verified recently enough: look at the panel instead.
+    this->forget_setpoint_();
+  }
+
   if (!std::isnan(this->known_setpoint_)) {
     // Setpoint is known — go directly to adjusting (no probe needed)
     ESP_LOGI(TAG, "Starting sequence #%lu: %.0fF -> %.0fF (known setpoint)",
@@ -117,7 +128,7 @@ void ButtonInjector::press_once(bool temp_up) {
     return;
   }
   this->test_press_up_ = temp_up;
-  this->known_setpoint_ = NAN;  // test press changes real setpoint — probe on next sequence
+  this->forget_setpoint_();  // test press changes real setpoint — probe on next sequence
   ESP_LOGI(TAG, "Test press: %s (setpoint cache cleared)", temp_up ? "temp_up" : "temp_down");
   this->transition_to_(InjectorPhase::TEST_PRESS);
 }
@@ -150,6 +161,9 @@ void ButtonInjector::refresh() {
 
 void ButtonInjector::start_adjusting_(float from_setpoint) {
   int delta = static_cast<int>(roundf(this->target_temp_)) - static_cast<int>(roundf(from_setpoint));
+  uint8_t abs_delta = static_cast<uint8_t>(std::abs(delta));
+  this->press_budget_ = abs_delta + 2;  // D-06: N+2 budget
+  this->presses_consumed_ = 0;
 
   if (delta == 0) {
     // Already at target — skip straight to verify
@@ -157,10 +171,6 @@ void ButtonInjector::start_adjusting_(float from_setpoint) {
     this->transition_to_(InjectorPhase::VERIFYING);
     return;
   }
-
-  uint8_t abs_delta = static_cast<uint8_t>(std::abs(delta));
-  this->press_budget_ = abs_delta + 2;  // D-06: N+2 budget
-  this->presses_consumed_ = 0;
 
   this->adjusting_up_ = (delta > 0);
   this->presses_remaining_ = abs_delta;
@@ -228,18 +238,21 @@ void ButtonInjector::loop_probing_() {
       this->press_pin_(this->temp_down_pin_);
       this->pin_active_ = true;
       this->last_action_ms_ = now;
+      this->probe_press_ms_ = now;
     } else {
-      // Press has been released and we've waited — read the display
-      if (!std::isnan(this->last_display_temp_)) {
-        // Display shows the new setpoint (old - 1) after our down press
-        this->probed_setpoint_ = this->last_display_temp_;
-        ESP_LOGI(TAG, "Probed setpoint: %.0fF (display after down press)", this->probed_setpoint_);
+      // Press has been released and we've waited — use the setpoint the panel
+      // flashes in response. The plain display reading is NOT good enough: until
+      // the flash starts it is still the water temperature.
+      if (!std::isnan(this->confirmed_setpoint_) &&
+          static_cast<int32_t>(this->confirmed_setpoint_seen_ms_ - this->probe_press_ms_) > 0) {
+        this->probed_setpoint_ = this->confirmed_setpoint_;
+        ESP_LOGI(TAG, "Probed setpoint: %.0fF (flash after down press)", this->probed_setpoint_);
         this->start_adjusting_(this->probed_setpoint_);
       } else {
-        // No display reading yet — keep waiting (verify timeout will catch runaway)
+        // No flash yet — keep waiting (verify timeout will catch runaway)
         uint32_t total_elapsed = now - this->phase_start_ms_;
         if (total_elapsed >= this->verify_timeout_ms_) {
-          this->finish_sequence_(InjectorResult::TIMEOUT, "probe: no display reading");
+          this->finish_sequence_(InjectorResult::TIMEOUT, "probe: no setpoint flash");
         }
       }
     }
@@ -296,7 +309,7 @@ void ButtonInjector::loop_verifying_() {
   // normal mode and can coincidentally equal the target -> false success (Defect 2).
   bool have_fresh_confirm =
       !std::isnan(this->confirmed_setpoint_) &&
-      this->confirmed_setpoint_seen_ms_ >= this->phase_start_ms_;
+      static_cast<int32_t>(this->confirmed_setpoint_seen_ms_ - this->phase_start_ms_) >= 0;
 
   if (have_fresh_confirm) {
     if (this->confirmed_setpoint_ == this->target_temp_) {
@@ -323,6 +336,14 @@ void ButtonInjector::loop_verifying_() {
       this->transition_to_(InjectorPhase::ADJUSTING);
       return;
     }
+
+    // The panel says it is NOT at the target and no presses are left to fix it.
+    // Start over now: waiting longer only gives a stray water-temperature
+    // reading the chance to pass for a match.
+    ESP_LOGW(TAG, "Confirmed %.0fF, target %.0fF, press budget used up -- attempt failed",
+             this->confirmed_setpoint_, this->target_temp_);
+    this->finish_sequence_(InjectorResult::BUDGET_EXCEEDED, "wrong setpoint, press budget used up");
+    return;
   }
 
   if (elapsed >= this->verify_timeout_ms_) {
@@ -376,7 +397,7 @@ void ButtonInjector::loop_retrying_() {
              (int)this->retry_count_, (int)this->max_retries_,
              (int)this->retry_backoff_ms_);
     // D-01: Always re-probe from scratch -- invalidate cache
-    this->known_setpoint_ = NAN;
+    this->forget_setpoint_();
     this->probed_setpoint_ = NAN;
     this->transition_to_(InjectorPhase::PROBING);
   }
@@ -390,7 +411,7 @@ void ButtonInjector::attempt_failed_(bool budget_exceeded) {
              budget_exceeded ? "budget exceeded" : "timeout",
              (int)this->retry_count_, (int)this->max_retries_,
              (int)this->retry_backoff_ms_);
-    this->known_setpoint_ = NAN;  // D-01
+    this->forget_setpoint_();  // D-01
     this->transition_to_(InjectorPhase::RETRYING);
   } else {
     ESP_LOGE(TAG, "All %d retries exhausted -- marking FAILED",
@@ -454,9 +475,47 @@ void ButtonInjector::feed_display_temperature(float temp) {
   this->last_display_temp_ = temp;
 }
 
-void ButtonInjector::feed_confirmed_setpoint(float temp) {
+void ButtonInjector::feed_confirmed_setpoint(float temp, uint32_t seen_ms) {
   this->confirmed_setpoint_ = temp;
-  this->confirmed_setpoint_seen_ms_ = millis();
+  this->confirmed_setpoint_seen_ms_ = seen_ms;
+  // A repeat of the verified value renews the trust; nothing else grants it.
+  if (temp == this->trusted_setpoint_) {
+    this->trusted_ms_ = millis();
+  }
+}
+
+// --- What we know about the panel ---
+
+void ButtonInjector::set_known_setpoint(float sp) {
+  const bool ours = this->phase_ != InjectorPhase::IDLE && this->phase_ != InjectorPhase::COOLDOWN &&
+                    this->phase_ != InjectorPhase::TEST_PRESS;
+  if (ours) {
+    this->known_setpoint_ = sp;
+  } else if (sp != this->known_setpoint_) {
+    this->forget_setpoint_();
+  }
+}
+
+void ButtonInjector::note_blank() {
+  if (this->phase_ == InjectorPhase::IDLE && millis() - this->last_press_ms_ > OWN_FLASH_MS) {
+    this->forget_setpoint_();
+  }
+}
+
+void ButtonInjector::note_unconfirmed_number(float temp) {
+  const bool resting = this->phase_ == InjectorPhase::IDLE || this->phase_ == InjectorPhase::COOLDOWN;
+  if (resting && temp != this->trusted_setpoint_) {
+    this->forget_setpoint_();
+  }
+}
+
+bool ButtonInjector::panel_verified_at_(float target) const {
+  return this->trusted_setpoint_ == target && millis() - this->trusted_ms_ < TRUST_MS;
+}
+
+void ButtonInjector::forget_setpoint_() {
+  this->known_setpoint_ = NAN;
+  this->trusted_setpoint_ = NAN;
 }
 
 // --- Abort ---
@@ -479,12 +538,16 @@ void ButtonInjector::transition_to_(InjectorPhase new_phase) {
   this->phase_start_ms_ = millis();
   this->last_action_ms_ = millis();
   this->pin_active_ = false;
+  if (new_phase == InjectorPhase::PROBING || new_phase == InjectorPhase::VERIFYING) {
+    this->confirmed_setpoint_ = NAN;  // only a flash from this phase counts
+  }
   this->publish_state_();
 }
 
 void ButtonInjector::press_pin_(GPIOPin *pin) {
   if (pin != nullptr) {
     pin->digital_write(true);
+    this->last_press_ms_ = millis();
   }
 }
 
@@ -530,6 +593,10 @@ void ButtonInjector::finish_sequence_(InjectorResult result, const std::string &
   if (result == InjectorResult::SUCCESS) {
     this->success_count_++;
     this->known_setpoint_ = this->target_temp_;
+    if (this->phase_ == InjectorPhase::VERIFYING) {  // not when nothing was pressed
+      this->trusted_setpoint_ = this->target_temp_;
+      this->trusted_ms_ = millis();
+    }
     this->last_confirmed_setpoint_ = this->target_temp_;
 
     // D-14: Publish confirmed setpoint
@@ -538,7 +605,7 @@ void ButtonInjector::finish_sequence_(InjectorResult result, const std::string &
     }
   } else if (result == InjectorResult::TIMEOUT || result == InjectorResult::BUDGET_EXCEEDED) {
     // Route through retry logic
-    this->known_setpoint_ = NAN;
+    this->forget_setpoint_();
     this->attempt_failed_(result == InjectorResult::BUDGET_EXCEEDED);
     // attempt_failed_ handles transition (RETRYING or COOLDOWN+FAILED)
 
@@ -548,7 +615,7 @@ void ButtonInjector::finish_sequence_(InjectorResult result, const std::string &
     }
     return;  // attempt_failed_ already handled transition
   } else if (result == InjectorResult::FAILED) {
-    this->known_setpoint_ = NAN;
+    this->forget_setpoint_();
 
     // D-14: Revert setpoint to last known on FAILED
     if (this->setpoint_number_ != nullptr && !std::isnan(this->last_confirmed_setpoint_)) {
@@ -556,7 +623,7 @@ void ButtonInjector::finish_sequence_(InjectorResult result, const std::string &
     }
   } else {
     // ABORTED
-    this->known_setpoint_ = NAN;
+    this->forget_setpoint_();
   }
 
   ESP_LOGI(TAG, "Sequence #%lu finished: %s (total: %lu success, %lu total)",

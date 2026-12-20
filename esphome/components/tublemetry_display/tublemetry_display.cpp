@@ -304,6 +304,12 @@ void TublemetryDisplay::classify_display_state_(const std::string &display_str) 
 
     if (this->in_set_mode_) {
       // Setpoint flash — record candidate for detected_setpoint_sensor_
+      if (temp != this->set_temp_potential_) {  // also true while it is NAN
+        if (!std::isnan(this->set_temp_potential_) && this->injector_ != nullptr) {
+          this->injector_->note_unconfirmed_number(this->set_temp_potential_);
+        }
+        this->set_temp_seen_ms_ = millis();
+      }
       this->set_temp_potential_ = temp;
       ESP_LOGD(TAG, "Set mode candidate: %.0fF", temp);
     }
@@ -334,6 +340,9 @@ void TublemetryDisplay::classify_display_state_(const std::string &display_str) 
     this->in_set_mode_ = true;
     this->last_blank_seen_ms_ = millis();
     ESP_LOGD(TAG, "Set mode entry (blank frame)");
+    if (this->injector_ != nullptr) {
+      this->injector_->note_blank();
+    }
 
     // Confirmation blank: if we accumulated a candidate, publish detected setpoint
     if (!std::isnan(this->set_temp_potential_)) {
@@ -341,13 +350,14 @@ void TublemetryDisplay::classify_display_state_(const std::string &display_str) 
         this->detected_setpoint_ = this->set_temp_potential_;
         if (this->detected_setpoint_sensor_ != nullptr)
           this->detected_setpoint_sensor_->publish_state(this->detected_setpoint_);
-        if (this->injector_ != nullptr) {
-          this->injector_->set_known_setpoint(this->detected_setpoint_);
-          // Closed-loop verification: only a CONFIRMED setpoint flash counts.
-          this->injector_->feed_confirmed_setpoint(this->detected_setpoint_);
-        }
         ESP_LOGI(TAG, "Setpoint detected: %.0fF", this->detected_setpoint_);
         this->last_setpoint_capture_ms_ = millis();
+      }
+      // The sensor publishes changes only, but the injector needs every confirmed
+      // flash: a repeat is what proves the panel is already at the target.
+      if (this->injector_ != nullptr) {
+        this->injector_->set_known_setpoint(this->detected_setpoint_);
+        this->injector_->feed_confirmed_setpoint(this->detected_setpoint_, this->set_temp_seen_ms_);
       }
     }
     this->set_temp_potential_ = NAN;

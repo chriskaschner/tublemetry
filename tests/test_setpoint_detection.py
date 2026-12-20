@@ -61,8 +61,9 @@ class SetModeStateMachine:
                         self.set_temp_potential != self.detected_setpoint):
                     self.detected_setpoint = self.set_temp_potential
                     self.published_setpoint = self.detected_setpoint
-                    self.known_setpoint_fed = self.detected_setpoint
                     result = ('setpoint', self.detected_setpoint)
+                # The injector gets every confirmed flash, repeats included
+                self.known_setpoint_fed = self.detected_setpoint
 
             self.set_temp_potential = float('nan')
             return result
@@ -324,8 +325,9 @@ class TestButtonInjectorFeed:
         assert sm.known_setpoint_fed == 104.0
         assert sm.known_setpoint_fed == sm.detected_setpoint
 
-    def test_known_setpoint_not_fed_on_same_value(self):
-        """Same setpoint value does not re-feed the injector."""
+    def test_known_setpoint_fed_again_on_same_value(self):
+        """A repeat of the same setpoint is fed too (changed in 0.3.2): it is the
+        only proof that the panel is already at a commanded setpoint."""
         sm = SetModeStateMachine()
         # First detection
         sm.feed('   ', now_ms=0)
@@ -339,7 +341,7 @@ class TestButtonInjectorFeed:
         # Second sequence, same value
         sm.feed('100', now_ms=600)
         sm.feed('   ', now_ms=800)
-        assert sm.known_setpoint_fed is None  # not re-fed
+        assert sm.known_setpoint_fed == 100.0
 
     def test_injector_receives_updated_setpoint(self):
         """When setpoint changes, injector receives the new value."""
