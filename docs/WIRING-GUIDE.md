@@ -31,13 +31,13 @@
 | Pin | Color        | Function      | ESP32 Connection                    |
 |-----|-------------|---------------|--------------------------------------|
 | 1   | Orange/White | **+5V Power** | → ESP32 VIN + photorelay commons    |
-| 2   | Orange       | **Temp Up**   | → Photorelay A switch out → GPIO18  |
+| 2   | Orange       | **Temp Up**   | → Photorelay B switch out → GPIO19  |
 | 3   | Green/White  | Lights        | (not used)                          |
 | 4   | Blue         | **Ground**    | → ESP32 GND                         |
 | 5   | Blue/White   | **Data**      | → Voltage divider → GPIO17          |
 | 6   | Green        | **Clock**     | → Voltage divider → GPIO16          |
 | 7   | Brown/White  | Jets          | (not used)                          |
-| 8   | Brown        | **Temp Down** | → Photorelay B switch out → GPIO19  |
+| 8   | Brown        | **Temp Down** | → Photorelay A switch out → GPIO18  |
 
 ## Wiring Sections
 
@@ -113,24 +113,24 @@ Each photorelay acts as a normally-open switch between the B0505S-1W Vout+ rail 
         └──────┘
 ```
 
-**Temp Up photorelay (A):**
+**Temp Down photorelay (A):**
 ```
                    330Ω         AQY212EH
 GPIO18 ──────────┤├──── Pin 1 (LED +)
                          Pin 2 (LED -) ──── GND
 
                          Pin 3 ──── RJ45 Pin 1 (+5V)
-                         Pin 4 ──── RJ45 Pin 2 (Temp Up, Orange)
+                         Pin 4 ──── RJ45 Pin 8 (Temp Down, Brown)
 ```
 
-**Temp Down photorelay (B):**
+**Temp Up photorelay (B):**
 ```
                    330Ω         AQY212EH
 GPIO19 ──────────┤├──── Pin 1 (LED +)
                          Pin 2 (LED -) ──── GND
 
                          Pin 3 ──── RJ45 Pin 1 (+5V)
-                         Pin 4 ──── RJ45 Pin 8 (Temp Down, Brown)
+                         Pin 4 ──── RJ45 Pin 2 (Temp Up, Orange)
 ```
 
 **LED resistor calculation:**
@@ -150,8 +150,8 @@ GPIO19 ──────────┤├──── Pin 1 (LED +)
 |-------|-----------|-------------|---------------------------------------|
 | GPIO16| Input     | Clock       | RJ45 Pin 6 via voltage divider        |
 | GPIO17| Input     | Data        | RJ45 Pin 5 via voltage divider        |
-| GPIO18| Output    | Temp Up     | Photorelay A LED (330Ω)               |
-| GPIO19| Output    | Temp Down   | Photorelay B LED (330Ω)               |
+| GPIO18| Output    | Temp Down   | Photorelay A LED (330Ω)               |
+| GPIO19| Output    | Temp Up     | Photorelay B LED (330Ω)               |
 | VIN   | Power in  | 5V supply   | RJ45 Pin 1 (+5V)                      |
 | GND   | —         | Common GND  | RJ45 Pin 4                            |
 
@@ -165,8 +165,8 @@ Run through this BEFORE connecting to the tub:
 - [ ] **Voltage dividers built:** both tested with multimeter — 5V input → 3.0–3.5V output
 - [ ] **Clock divider connected:** RJ45 Pin 6 → divider → GPIO16
 - [ ] **Data divider connected:** RJ45 Pin 5 → divider → GPIO17
-- [ ] **Photorelay A wired:** GPIO18 → 330Ω → LED+ (pin 1), LED- (pin 2) → GND, switch pin 3 → Vout+, switch pin 4 → RJ45 Pin 2 (Temp Up)
-- [ ] **Photorelay B wired:** GPIO19 → 330Ω → LED+ (pin 1), LED- (pin 2) → GND, switch pin 3 → Vout+, switch pin 4 → RJ45 Pin 8 (Temp Down)
+- [ ] **Photorelay A wired:** GPIO18 → 330Ω → LED+ (pin 1), LED- (pin 2) → GND, switch pin 3 → Vout+, switch pin 4 → RJ45 Pin 8 (Temp Down)
+- [ ] **Photorelay B wired:** GPIO19 → 330Ω → LED+ (pin 1), LED- (pin 2) → GND, switch pin 3 → Vout+, switch pin 4 → RJ45 Pin 2 (Temp Up)
 - [ ] **No shorts:** continuity between Pin 1 and Pin 4 should be open
 - [ ] **No crossed wires:** clock → GPIO16 (not 17), data → GPIO17 (not 16)
 - [ ] **Topside panel still works:** with just the T-splitter and terminal blocks (no ESP32), panel displays normally
@@ -215,8 +215,8 @@ Fill in as you wire — helps when debugging later:
 | Clock (Pin 6 → divider) | _____________ |
 | Data (Pin 5 → divider) | _____________ |
 | +5V (Pin 1 → ESP32 VIN + relay commons) | _____________ |
-| Temp Up (Pin 2 → relay A) | _____________ |
-| Temp Down (Pin 8 → relay B) | _____________ |
+| Temp Up (Pin 2 → relay B) | _____________ |
+| Temp Down (Pin 8 → relay A) | _____________ |
 | GPIO16 → divider output | _____________ |
 | GPIO17 → divider output | _____________ |
 | GPIO18 → relay A resistor | _____________ |
