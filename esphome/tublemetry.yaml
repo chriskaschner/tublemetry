@@ -61,7 +61,7 @@ safe_mode:
 # --- Switches (relay hold for bench testing) ---
 switch:
   - platform: template
-    name: "Relay A Hold (Temp Up)"
+    name: "Relay A Hold (Temp Down)"
     entity_category: diagnostic
     optimistic: true
     restore_mode: ALWAYS_OFF
@@ -70,7 +70,7 @@ switch:
     turn_off_action:
       - lambda: digitalWrite(18, LOW);
   - platform: template
-    name: "Relay B Hold (Temp Down)"
+    name: "Relay B Hold (Temp Up)"
     entity_category: diagnostic
     optimistic: true
     restore_mode: ALWAYS_OFF

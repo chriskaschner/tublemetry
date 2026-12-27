@@ -59,7 +59,7 @@ This controller is common in rotomolded spas from Strong Spas, Lifesmart, AquaRe
 - **Connection**: RJ45 T-splitter at J1
 - **Power**: Pin 1 (+5V) → ESP32 VIN with 540µF bulk capacitance (2x 220µF + 1x 100µF in parallel)
 - **Level shifting**: Voltage divider required on clock and data lines (5V → 3.3V)
-- **Button injection**: 2x AQY212EH photorelays (Temp Up on GPIO18, Temp Down on GPIO19)
+- **Button injection**: 2x AQY212EH photorelays (Temp Down on GPIO18, Temp Up on GPIO19)
 
 ## Protocol
 
